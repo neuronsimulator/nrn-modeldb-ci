@@ -134,6 +134,10 @@ def runmodels(args=None):
     else:
         mrm.run_models(model_list)
 
+    # Finish the batch and write the report before failing the CLI.
+    if any("preparation_error" in logs for logs in mrm.run_logs.values()):
+        sys.exit(1)
+
 
 def getmodels(args=None):
     """getmodels
