@@ -59,6 +59,7 @@ class ModelRun(dict):
         self._gout = []
         self._nrn_run = []
         self._nrn_run_error = False
+        self.preparation_error = None
         self._no_mosinit_hoc = False
         self._run_time = 0
         self._run_times = {}
@@ -348,8 +349,8 @@ def run_model(model):
                         f"Added files {', '.join(map(str, mod_group))} for group compilation",
                     )
             else:
+                # Models without custom mechanisms need no compilation.
                 append_log(model, model.logs, "No .mod file directory found")
-                raise FileNotFoundError("No .mod file directory found")
         # compile mods if available
         if mod_groups:
             # in case of reruns
@@ -357,7 +358,10 @@ def run_model(model):
             # translate them to cpp
             compile_mods(model, mod_groups)
 
-    except Exception:  # noqa
+    except Exception as exc:
+        model.preparation_error = curate_log_string(
+            model, f"Preparation failed: {type(exc).__name__}: {exc}"
+        )
         append_log(model, model.logs, traceback.format_exc())
 
     # Record how long the preparation took (even if it failed)
@@ -366,7 +370,9 @@ def run_model(model):
     start_time = stop_time
 
     # run NEURON
-    if "norun" in model:
+    if model.preparation_error is not None:
+        append_log(model, model.nrn_run, "Model is not run because preparation failed")
+    elif "norun" in model:
         append_log(model, model.logs, "Model is not run due to --norun option")
     else:
         try:
@@ -440,6 +446,8 @@ class ModelRunManager(object):
 
             for model_id, logs in self.run_logs.items():
                 mod_errors = list(filter(lambda x: " error:" in x, logs["logs"]))
+                if "preparation_error" in logs:
+                    mod_errors.append(logs["preparation_error"])
                 if len(mod_errors) > 0:
                     self.run_logs[model_id]["moderr"] = mod_errors
                     self.logger.error(str(model_id) + "\n\t" + "\t".join(mod_errors))
@@ -506,6 +514,8 @@ class ModelRunManager(object):
         for model in ProgressBar.iter(processed_models, self.nof_models):
             self.run_logs[model.id] = {}
             self.run_logs[model.id]["logs"] = model.logs
+            if model.preparation_error is not None:
+                self.run_logs[model.id]["preparation_error"] = model.preparation_error
             if self._gout:
                 self.run_logs[model.id]["gout"] = model.gout
             self.run_logs[model.id]["nrn_run"] = model.nrn_run
